@@ -89,6 +89,15 @@ Ready-to-edit examples are under `examples/`:
 
 Before publishing, complete [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
+Offline menu-selection regression tests (no compiler or downloads required):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+These check automatic and explicit selection, including WRF's multiple choices
+on one compiler row. They are not a substitute for a fresh compilation.
+
 ## License
 
 The build automation in this repository is released under the

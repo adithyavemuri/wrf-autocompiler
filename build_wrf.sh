@@ -439,22 +439,34 @@ compiler_menu_pattern() {
 }
 
 menu_option_from_file() {
-  local menu_file="$1" family_pattern="$2" parallel_pattern="$3"
-  awk -v family="$family_pattern" -v parallel="$parallel_pattern" '
-    tolower($0) ~ family && tolower($0) ~ parallel && match($0, /^[[:space:]]*[0-9]+\./) {
-      value=substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", value); print value; exit
+  local menu_file="$1" family_pattern="$2" parallel_mode="$3"
+  awk -v family="$family_pattern" -v mode="$parallel_mode" '
+    tolower($0) ~ family {
+      line=tolower($0); pairs=0
+      # WRF prints several numbered parallel choices on ONE compiler row.
+      while (match(line, /[0-9]+\.[[:space:]]*\([^)]*\)/)) {
+        entry=substr(line, RSTART, RLENGTH); pairs++
+        if (index(entry, "(" mode ")")) {
+          sub(/\..*/, "", entry); print entry; exit
+        }
+        line=substr(line, RSTART+RLENGTH)
+      }
+      # WPS prints one number, compiler description, then its parallel mode.
+      if (!pairs && index(tolower($0), "(" mode ")") && match($0, /^[[:space:]]*[0-9]+\./)) {
+        value=substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", value); print value; exit
+      }
     }
   ' "$menu_file"
 }
 
 resolve_wrf_option() {
-  [[ "$WRF_CONFIGURE_OPTION" == auto ]] || return
-  local menu_file="$LOG_DIR/wrf-configure-menu.txt" pattern parallel_pattern option
+  [[ "$WRF_CONFIGURE_OPTION" == auto ]] || return 0
+  local menu_file="$LOG_DIR/wrf-configure-menu.txt" pattern option
   pattern="$(compiler_menu_pattern)"
-  parallel_pattern="\\($PARALLELISM\\)"
-  [[ "$PARALLELISM" == 'dm+sm' ]] && parallel_pattern='\(dm\+sm\)'
-  (cd "$WRF_SOURCE_DIR" && ./configure </dev/null || true) > "$menu_file" 2>&1
-  option="$(menu_option_from_file "$menu_file" "$pattern" "$parallel_pattern")"
+  # Both upstream configure menus explicitly accept -1 to quit. EOF loops.
+  # WRF's wrapper returns 1 after a deliberate menu quit (no configure.wrf).
+  (cd "$WRF_SOURCE_DIR" && { printf '%s\n' -1 | ./configure || [[ $? -eq 1 ]]; }) > "$menu_file" 2>&1
+  option="$(menu_option_from_file "$menu_file" "$pattern" "$PARALLELISM")"
   [[ -n "$option" ]] || {
     printf 'Could not resolve a WRF menu entry for compiler=%s parallel=%s.\n' "$COMPILER_FAMILY" "$PARALLELISM" >&2
     printf 'Review %s and rerun with --wrf-option NUMBER.\n' "$menu_file" >&2
@@ -464,11 +476,11 @@ resolve_wrf_option() {
 }
 
 resolve_wps_option() {
-  [[ "$WPS_CONFIGURE_OPTION" == auto ]] || return
+  [[ "$WPS_CONFIGURE_OPTION" == auto ]] || return 0
   local menu_file="$LOG_DIR/wps-configure-menu.txt" pattern option
   pattern="$(compiler_menu_pattern)"
-  (cd "$WPS_SOURCE_DIR" && WRF_DIR="$WRF_SOURCE_DIR" ./configure --build-grib2-libs </dev/null || true) > "$menu_file" 2>&1
-  option="$(menu_option_from_file "$menu_file" "$pattern" '\\(serial\\)')"
+  (cd "$WPS_SOURCE_DIR" && { printf '%s\n' -1 | WRF_DIR="$WRF_SOURCE_DIR" ./configure --build-grib2-libs || [[ $? -eq 1 ]]; }) > "$menu_file" 2>&1
+  option="$(menu_option_from_file "$menu_file" "$pattern" serial)"
   [[ -n "$option" ]] || {
     printf 'Could not resolve a serial WPS menu entry for compiler=%s.\n' "$COMPILER_FAMILY" >&2
     printf 'Review %s and rerun with --wps-option NUMBER.\n' "$menu_file" >&2
@@ -646,10 +658,10 @@ build_wps() {
 
 show_configure_help() {
   log "WRF configure menu"
-  (cd "$WRF_SOURCE_DIR" && ./configure </dev/null || true)
+  (cd "$WRF_SOURCE_DIR" && { printf '%s\n' -1 | ./configure || [[ $? -eq 1 ]]; })
   log "WPS configure menu"
-  (cd "$WPS_SOURCE_DIR" && WRF_DIR="$WRF_SOURCE_DIR" \
-    ./configure --build-grib2-libs </dev/null || true)
+  (cd "$WPS_SOURCE_DIR" && { printf '%s\n' -1 | WRF_DIR="$WRF_SOURCE_DIR" \
+    ./configure --build-grib2-libs || [[ $? -eq 1 ]]; })
 }
 
 main() {
