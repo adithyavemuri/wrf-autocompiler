@@ -51,6 +51,23 @@ The system path requires `nc-config`, `nf-config`, `mpicc`, and `mpif90` after
 the module is loaded. Cluster module names are site-specific and cannot be
 chosen universally by the script.
 
+## Build a compatible private/custom WRF
+
+Keep the ordinary installation untouched; choose a NEW root:
+
+```bash
+WRF_BUILD_ROOT="$PWD/../wrf-research-build" \
+  bash examples/build_custom_wrf.sh \
+  git@github.com:YOUR_ACCOUNT/WRF-Research.git FULL_40_CHARACTER_COMMIT_SHA
+```
+
+Replace both placeholders. Authentication must already work through Git.
+The wrapper keeps GNU/local dependencies/dmpar/real-case/WPS defaults and
+accepts additional compiler options after the ref. For official WRF, simply
+use `./quick_build.sh` with its ordinary root instead. Do not select different
+repositories or commits in one used root. No physics switches are enabled by
+compiling a fork; configure them separately in your case.
+
 ## Before a long build
 
 - Set `JOBS` lower than the CPU count when memory is limited.

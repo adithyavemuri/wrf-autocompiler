@@ -30,6 +30,11 @@ readonly AUX_DIR="$INSTALL_DIR/build-tools"
 # Pinned versions: override from the environment if a different tested set is
 # desired. WPS 4.6 is the current matching WPS series for WRF 4.6/4.7 builds.
 readonly WRF_VERSION="${WRF_VERSION:-4.7.1}"
+WRF_SOURCE_EXPLICIT=0
+if [[ -n "${WRF_REPOSITORY:-}" || -n "${WRF_REF:-}" ]]; then WRF_SOURCE_EXPLICIT=1; fi
+WRF_REPOSITORY="${WRF_REPOSITORY:-https://github.com/wrf-model/WRF.git}"
+WRF_REF="${WRF_REF:-v${WRF_VERSION}}"
+WRF_SOURCE_COMMIT=""
 readonly WPS_VERSION="${WPS_VERSION:-4.6.0}"
 readonly MPICH_VERSION="${MPICH_VERSION:-4.2.3}"
 readonly NETCDF_C_VERSION="${NETCDF_C_VERSION:-4.7.2}"
@@ -72,6 +77,8 @@ Options:
   --dependencies MODE       local, system, or auto (default: local).
   --parallel MODE           serial, smpar, dmpar, or dm+sm (default: dmpar).
   --target NAME             WRF compile target (default: em_real).
+  --wrf-repository URL       WRF Git repository or local repository path.
+  --wrf-ref REF              WRF tag, branch, or full 40-character commit SHA.
   --nesting MODE            none, basic, preset, vortex, or menu number.
   --wrf-option VALUE        auto or an exact WRF configure menu number.
   --wps-option VALUE        auto or an exact WPS configure menu number.
@@ -82,7 +89,7 @@ Options:
   -h, --help                Show this help.
 
 Environment overrides:
-  WRF_BUILD_ROOT, WRF_VERSION, WPS_VERSION, MPICH_VERSION,
+  WRF_BUILD_ROOT, WRF_VERSION, WRF_REPOSITORY, WRF_REF, WPS_VERSION, MPICH_VERSION,
   NETCDF_C_VERSION, NETCDF_FORTRAN_VERSION, M4_VERSION, NCURSES_VERSION,
   TCSH_VERSION, JOBS,
   WRF_CONFIGURE_OPTION, WRF_NESTING_OPTION, WPS_CONFIGURE_OPTION,
@@ -99,6 +106,8 @@ while (($#)); do
     --dependencies) DEPENDENCY_MODE="${2:?--dependencies requires a value}"; shift ;;
     --parallel) PARALLELISM="${2:?--parallel requires a value}"; shift ;;
     --target) WRF_TARGET="${2:?--target requires a value}"; shift ;;
+    --wrf-repository) WRF_REPOSITORY="${2:?--wrf-repository requires a value}"; WRF_SOURCE_EXPLICIT=1; shift ;;
+    --wrf-ref) WRF_REF="${2:?--wrf-ref requires a value}"; WRF_SOURCE_EXPLICIT=1; shift ;;
     --nesting) WRF_NESTING_OPTION="${2:?--nesting requires a value}"; shift ;;
     --wrf-option) WRF_CONFIGURE_OPTION="${2:?--wrf-option requires a value}"; shift ;;
     --wps-option) WPS_CONFIGURE_OPTION="${2:?--wps-option requires a value}"; shift ;;
@@ -338,6 +347,9 @@ write_build_manifest() {
     printf 'netcdf_c_version=%s\n' "$NETCDF_C_VERSION"
     printf 'netcdf_fortran_version=%s\n' "$NETCDF_FORTRAN_VERSION"
     printf 'wrf_version=%s\n' "$WRF_VERSION"
+    printf 'wrf_source_repository=%s\n' "$WRF_REPOSITORY"
+    printf 'wrf_source_ref=%s\n' "$WRF_REF"
+    printf 'wrf_source_commit=%s\n' "$WRF_SOURCE_COMMIT"
     printf 'wps_version=%s\n' "$WPS_VERSION"
     printf 'wrf_target=%s\n' "$WRF_TARGET"
     printf 'parallelism=%s\n' "$PARALLELISM"
@@ -384,8 +396,72 @@ clone_recursive() {
     exit 1
   }
   log "Cloning $repository at $tag with all submodules"
-  git clone --depth 1 --branch "$tag" --recurse-submodules --shallow-submodules \
-    "$repository" "$destination"
+  if [[ "$tag" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    git init "$destination"
+    git -C "$destination" remote add origin "$repository"
+    git -C "$destination" fetch --depth 1 origin "$tag"
+    git -C "$destination" checkout --detach FETCH_HEAD
+    git -C "$destination" submodule update --init --recursive
+  else
+    git clone --depth 1 --branch "$tag" --recurse-submodules --shallow-submodules \
+      -- "$repository" "$destination"
+  fi
+}
+
+validate_wrf_selection() {
+  case "$WRF_REPOSITORY" in
+    ''|-*|*$'\n'*|*$'\r'*|*'::'*|https://*@*|ssh://*:*@*|*\?*|*\#*)
+      printf 'Invalid WRF repository; use a local path or HTTPS/SSH without embedded credentials.\n' >&2; return 1 ;;
+  esac
+  if [[ -d "$WRF_REPOSITORY" ]]; then
+    WRF_REPOSITORY=$(cd -- "$WRF_REPOSITORY" && pwd -P)
+  elif [[ "$WRF_REPOSITORY" != https://* && "$WRF_REPOSITORY" != ssh://* && ! "$WRF_REPOSITORY" =~ ^[^/@[:space:]]+@[^/:[:space:]]+:.+ ]]; then
+    printf 'WRF repository must be an existing local directory or HTTPS/SSH Git URL.\n' >&2; return 1
+  fi
+  [[ "$WRF_REF" != -* ]] && git check-ref-format "refs/heads/$WRF_REF" || {
+    printf 'Invalid WRF ref; use a tag, branch or full commit SHA.\n' >&2; return 1;
+  }
+}
+
+prepare_wrf_source() {
+  # Older Forge versions pre-stage a pinned checkout and this provenance file.
+  # Honour that explicit selection, never an arbitrary existing foreign tree.
+  if (( ! WRF_SOURCE_EXPLICIT )) && [[ -f "$ROOT_DIR/wrf-source.json" ]]; then
+    local selection
+    selection=$(python3 - "$ROOT_DIR/wrf-source.json" <<'PY'
+import json, re, sys
+with open(sys.argv[1]) as stream:
+    source = json.load(stream)["source"]
+repository, commit = source["repository"], source["commit"]
+if not isinstance(repository, str) or not repository or any(c in repository for c in "\r\n"):
+    raise ValueError("Invalid Forge source repository")
+if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+    raise ValueError("Forge source commit must be a full SHA")
+print(repository)
+print(commit)
+PY
+    )
+    WRF_REPOSITORY="${selection%$'\n'*}"
+    WRF_REF="${selection##*$'\n'}"
+    log "Using Forge's pinned WRF source selection"
+  fi
+  validate_wrf_selection
+  if [[ -d "$WRF_SOURCE_DIR/.git" ]]; then
+    local origin expected actual
+    origin=$(git -C "$WRF_SOURCE_DIR" remote get-url origin)
+    expected=$(git -C "$WRF_SOURCE_DIR" rev-parse --verify --end-of-options "$WRF_REF^{commit}") || {
+      printf 'Requested WRF ref is not in this checkout; use a new WRF_BUILD_ROOT.\n' >&2
+      return 1
+    }
+    actual=$(git -C "$WRF_SOURCE_DIR" rev-parse HEAD)
+    if [[ "$origin" != "$WRF_REPOSITORY" || "$actual" != "$expected" ]]; then
+      printf 'Existing WRF repository/commit differs from the request; use a new WRF_BUILD_ROOT.\n' >&2
+      return 1
+    fi
+  fi
+  clone_recursive "$WRF_REPOSITORY" "$WRF_REF" "$WRF_SOURCE_DIR"
+  WRF_SOURCE_COMMIT=$(git -C "$WRF_SOURCE_DIR" rev-parse HEAD)
+  log "WRF source: $WRF_REPOSITORY at $WRF_REF ($WRF_SOURCE_COMMIT)"
 }
 
 download_sources() {
@@ -400,7 +476,7 @@ download_sources() {
     extract_fresh "$DOWNLOAD_DIR/netcdf-c-${NETCDF_C_VERSION}.tar.gz" "$SOURCE_DIR/netcdf-c-${NETCDF_C_VERSION}"
     extract_fresh "$DOWNLOAD_DIR/netcdf-fortran-${NETCDF_FORTRAN_VERSION}-release.tar.gz" "$SOURCE_DIR/netcdf-fortran-${NETCDF_FORTRAN_VERSION}-release"
   fi
-  clone_recursive "https://github.com/wrf-model/WRF.git" "v${WRF_VERSION}" "$WRF_SOURCE_DIR"
+  prepare_wrf_source
   if [[ "$BUILD_WPS" == yes || "$CONFIGURE_HELP" == 1 ]]; then
     clone_recursive "https://github.com/wrf-model/WPS.git" "v${WPS_VERSION}" "$WPS_SOURCE_DIR"
   fi
@@ -408,7 +484,9 @@ download_sources() {
   # Release scripts use an absolute /bin/csh shebang. Point them at the local
   # tcsh when the host has no /bin/csh; tcsh is compatible with these scripts.
   if [[ ! -x /bin/csh && -x "$AUX_DIR/bin/tcsh" ]]; then
-    find "$WRF_SOURCE_DIR" "$WPS_SOURCE_DIR" \
+    local source_roots=("$WRF_SOURCE_DIR")
+    if [[ -d "$WPS_SOURCE_DIR" ]]; then source_roots+=("$WPS_SOURCE_DIR"); fi
+    find "${source_roots[@]}" \
       -type f -exec sed -i "1s|^#!/bin/csh|#!$AUX_DIR/bin/tcsh|" {} +
   fi
 }
@@ -558,7 +636,7 @@ configure_wrf() {
 build_wrf() {
   local wrf="$WRF_SOURCE_DIR"
   local marker="$wrf/.wrf-autocompiler-config"
-  local signature="compiler=$COMPILER_FAMILY;cc=$(command -v "$CC");fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;parallel=$PARALLELISM;target=$WRF_TARGET;nesting=$WRF_NESTING_OPTION;wrf_option=$WRF_CONFIGURE_OPTION"
+  local signature="compiler=$COMPILER_FAMILY;cc=$(command -v "$CC");fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;parallel=$PARALLELISM;target=$WRF_TARGET;nesting=$WRF_NESTING_OPTION;wrf_option=$WRF_CONFIGURE_OPTION;wrf_repository=$WRF_REPOSITORY;wrf_commit=$WRF_SOURCE_COMMIT"
   if ((RECONFIGURE)) && [[ -x "$wrf/clean" ]]; then
     log "Explicit reconfiguration requested; cleaning generated WRF objects"
     (cd "$wrf" && ./clean -a)
@@ -614,7 +692,7 @@ configure_wps() {
 build_wps() {
   local wps="$WPS_SOURCE_DIR"
   local marker="$wps/.wrf-autocompiler-config"
-  local signature="compiler=$COMPILER_FAMILY;fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;wps_option=$WPS_CONFIGURE_OPTION;wrf_target=$WRF_TARGET"
+  local signature="compiler=$COMPILER_FAMILY;fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;wps_option=$WPS_CONFIGURE_OPTION;wrf_target=$WRF_TARGET;wrf_repository=$WRF_REPOSITORY;wrf_commit=$WRF_SOURCE_COMMIT"
   if ((RECONFIGURE)) && [[ -x "$wps/clean" ]]; then
     log "Explicit reconfiguration requested; cleaning generated WPS objects"
     (cd "$wps" && ./clean -a)
@@ -666,6 +744,7 @@ show_configure_help() {
 
 main() {
   require_commands
+  validate_wrf_selection
   initialize_modules
   log "Detected compiler families"
   report_compilers
@@ -674,6 +753,7 @@ main() {
   select_dependencies
   if ((PREFLIGHT_ONLY)); then
     log "Preflight passed: compiler=$COMPILER_FAMILY dependencies=$DEPENDENCY_MODE parallel=$PARALLELISM target=$WRF_TARGET WPS=$BUILD_WPS"
+    log "WRF request: $WRF_REPOSITORY at $WRF_REF (Git access and source compatibility not tested by preflight)"
     log "No sources were downloaded and nothing was compiled"
     exit 0
   fi

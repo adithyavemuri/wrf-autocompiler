@@ -50,9 +50,15 @@ bootstrap every possible cluster prerequisite.
 
 - Network access is required unless every archive and checkout already exists.
 - Downloads use HTTPS but are not verified against pinned SHA-256 checksums.
-- WRF and WPS are shallow recursive Git clones.
-- Existing Git checkouts are reused and submodules updated, but the script does
-  not fully prove that every file still matches the requested tag.
+- WPS and tag/branch WRF requests use shallow recursive Git clones; WRF can
+  instead be fetched at a full SHA. Servers may restrict direct SHA fetching.
+- WRF origin and selected commit are checked before reuse; unrecorded local
+  file edits are not fully audited. Branch requests are frozen within a build
+  root. WPS checkout validation remains the earlier reuse behaviour.
+- Custom source must remain compatible with the selected baseline/toolchain;
+  no arbitrary-fork, physics, or WPS compatibility is inferred. The new
+  source-selection path has offline regression coverage, not a fresh full
+  WRF-Research/WPS compilation through this launcher yet.
 - Version environment overrides are accepted without a compatibility matrix.
 - Upstream URLs, tags, configure menus, or bundled-library layouts can change.
 
@@ -74,8 +80,9 @@ bootstrap every possible cluster prerequisite.
   every final executable.
 - It does not run `real.exe`, `wrf.exe`, or a meteorological validation case.
 - It does not benchmark MPI scaling or numerical reproducibility.
-- The build manifest records versions and paths but not complete compiler flags,
-  source commits, checksums, or all configure files.
+- The build manifest records WRF repository/ref/commit, versions and paths,
+  but not complete compiler flags, every dependency commit/checksum, or all
+  configure files.
 
 ## Resource limitations
 

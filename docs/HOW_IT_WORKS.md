@@ -85,10 +85,41 @@ Use exact numbers only after reviewing:
 
 ## Safe rebuild behavior
 
+### Source selection
+
+`--wrf-repository` / `WRF_REPOSITORY` chooses the WRF Git repository;
+`--wrf-ref` / `WRF_REF` chooses a tag, branch, or full 40-character SHA.
+The defaults remain official WRF and `v${WRF_VERSION}`. `WRF_VERSION` also
+labels the source directory and baseline in the manifest; selecting a fork
+does not discover its compatibility with WPS, targets or compiler menus.
+
+Tags/branches use recursive clones. A SHA uses an initial fetch followed by
+detached checkout and submodule initialization. Direct SHA fetches require
+the Git server to permit that object to be requested. No credentials are
+installed; HTTPS/SSH authentication is inherited from Git. Existing local
+repository paths are normalized, and uncommitted changes are not imported.
+
+An existing WRF checkout must have the selected origin and resolved commit.
+It is not fetched/reset to follow a moving branch: make a new root to update.
+Repository URLs are compared literally, so SSH and HTTPS spellings of the
+same remote require the same selection spelling or a new root. The manifest
+records `wrf_source_repository`, `wrf_source_ref`, `wrf_source_commit`.
+The WRF/WPS fingerprints include repository and commit to avoid stale linkage.
+This is commit provenance, not a hash audit of every edited build-tree file.
+
+For compatibility with older Forge callers, when no explicit source option is
+given, a `wrf-source.json` record in the selected build root supplies Forge's
+pinned repository/commit. That optional handoff needs Python 3 to read JSON.
+Invalid records fail instead of falling back to upstream. An unmarked foreign
+checkout is not adopted. New Forge callers pass the repository/ref explicitly
+and retain their additional source/binary hash checks. WPS remains official.
+
 A configuration fingerprint is written after a successful build. If a later
 run requests a different compiler, dependency source, parallel mode, target,
 nesting mode, or configure entry, the script stops instead of reusing stale
-binaries. Prefer a new `WRF_BUILD_ROOT`. Use `--reconfigure` only when deleting
+binaries. Source repository/commit is also part of both fingerprints. Older
+markers without source identity require a one-time rebuild, not silent reuse.
+Prefer a new `WRF_BUILD_ROOT`. Use `--reconfigure` only when deleting
 the old generated objects is intentional.
 
 ## What it does not provide

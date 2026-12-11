@@ -17,6 +17,33 @@ For the shortest known-good path:
 
 See [QUICK_START.md](QUICK_START.md) for workstation and cluster setup.
 
+## Official WRF or a research fork
+
+With no source options, this still builds official `wrf-model/WRF` at
+`v${WRF_VERSION}` (default `v4.7.1`). To compile a compatible fork instead,
+choose a separate build root and supply its repository and full commit:
+
+```bash
+WRF_BUILD_ROOT="$PWD/../wrf-research-build" ./build_wrf.sh \
+  --wrf-repository git@github.com:YOUR_ACCOUNT/WRF-Research.git \
+  --wrf-ref FULL_40_CHARACTER_COMMIT_SHA \
+  --compiler gnu --dependencies local --parallel dmpar --wps yes
+```
+
+Replace the repository and SHA placeholders. Private access uses your existing
+Git/SSH credentials; never embed tokens in URLs. A local Git repository path,
+tag or branch is also supported. Only committed source is imported, not local
+working edits. `examples/build_custom_wrf.sh` provides the editable wrapper.
+WPS still comes from its official repository. Source selection does not enable
+custom physics: that is configured in the run's namelist.
+
+The requested repository/ref and resolved commit are recorded in the manifest.
+WRF and WPS reuse fingerprints include WRF source identity. Existing checkouts
+are never reset or switched to another commit: use a new build root. A branch
+is frozen at its first checkout in that root, not fetched anew on every run.
+Older configuration fingerprints need a one-time `--reconfigure` for the SAME
+source, or preferably a new root. See [source selection details](docs/HOW_IT_WORKS.md#source-selection).
+
 Inspect detected compilers and cluster modules:
 
 ```bash
@@ -52,6 +79,7 @@ Important controls:
 - `--dependencies local|system|auto`
 - `--parallel serial|smpar|dmpar|dm+sm`
 - `--target em_real` or another WRF compile target
+- `--wrf-repository URL_OR_LOCAL_PATH` and `--wrf-ref TAG_BRANCH_OR_SHA`
 - `--nesting none|basic|preset|vortex|NUMBER`
 - `--wps auto|yes|no`
 - `--module NAME`
@@ -86,6 +114,8 @@ Ready-to-edit examples are under `examples/`:
 - `preflight.sh`: detect modules and compilers without downloading;
 - `build_local_gnu.sh`: reproduce the known-good local GNU configuration;
 - `build_with_cluster_module.sh MODULE_NAME`: use a cluster-provided stack.
+- `build_custom_wrf.sh REPOSITORY REF`: compile a chosen fork in your explicit
+  `WRF_BUILD_ROOT`; default builds remain available through `build_local_gnu.sh`.
 
 Before publishing, complete [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
@@ -95,8 +125,9 @@ Offline menu-selection regression tests (no compiler or downloads required):
 python3 -m unittest discover -s tests -v
 ```
 
-These check automatic and explicit selection, including WRF's multiple choices
-on one compiler row. They are not a substitute for a fresh compilation.
+These check configure-menu selection and local-Git source selection, full SHA
+fetching, cache guards and Forge's pinned-checkout handoff. They use synthetic
+repositories, not weather simulations, and do not replace fresh compilation.
 
 ## License
 
