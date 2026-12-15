@@ -482,12 +482,15 @@ download_sources() {
   fi
 
   # Release scripts use an absolute /bin/csh shebang. Point them at the local
-  # tcsh when the host has no /bin/csh; tcsh is compatible with these scripts.
-  if [[ ! -x /bin/csh && -x "$AUX_DIR/bin/tcsh" ]]; then
+  # C shell when the host has no /bin/csh. It may come from an existing
+  # user-local/module toolchain rather than this build root's bootstrap.
+  if [[ ! -x /bin/csh ]]; then
+    local csh_interpreter
+    csh_interpreter="$(command -v tcsh || command -v csh)"
     local source_roots=("$WRF_SOURCE_DIR")
     if [[ -d "$WPS_SOURCE_DIR" ]]; then source_roots+=("$WPS_SOURCE_DIR"); fi
     find "${source_roots[@]}" \
-      -type f -exec sed -i "1s|^#!/bin/csh|#!$AUX_DIR/bin/tcsh|" {} +
+      -type f -exec sed -i "1s|^#!/bin/csh|#!$csh_interpreter|" {} +
   fi
 }
 

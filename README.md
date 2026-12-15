@@ -37,6 +37,10 @@ working edits. `examples/build_custom_wrf.sh` provides the editable wrapper.
 WPS still comes from its official repository. Source selection does not enable
 custom physics: that is configured in the run's namelist.
 
+On hosts without `/bin/csh`, the copied WRF/WPS script shebangs use the
+available `tcsh`/`csh` from PATH, including an existing user-local toolchain.
+This changes only the disposable source checkout; no system shell is installed.
+
 The requested repository/ref and resolved commit are recorded in the manifest.
 WRF and WPS reuse fingerprints include WRF source identity. Existing checkouts
 are never reset or switched to another commit: use a new build root. A branch
