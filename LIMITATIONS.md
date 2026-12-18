@@ -35,8 +35,9 @@ bootstrap every possible cluster prerequisite.
 
 ## WRF/WPS feature limitations
 
-- Compile target, parallel mode, nesting, and WPS inclusion are selectable, but
-  only the default `em_real`/`dmpar`/basic/WPS combination is proven.
+- Compile target, parallel mode, nesting, and WPS inclusion are selectable. The
+  default GNU `em_real`/`dmpar`/basic/WPS route and a GNU `dm+sm` TEB-capable
+  WRF-Research/WPS build were exercised. This does not validate all combinations.
 - `WRF_CHEM` is explicitly disabled.
 - WPS is configured serially.
 - No DA, idealized cases, coupled models, chemistry, fire, or alternative core
@@ -57,8 +58,9 @@ bootstrap every possible cluster prerequisite.
   root. WPS checkout validation remains the earlier reuse behaviour.
 - Custom source must remain compatible with the selected baseline/toolchain;
   no arbitrary-fork, physics, or WPS compatibility is inferred. The new
-  source-selection path has offline regression coverage, not a fresh full
-  WRF-Research/WPS compilation through this launcher yet.
+  source-selection path has offline regression coverage and a fresh GNU hybrid
+  WRF-Research/TEB/WPS build through Forge and this launcher. That test reused
+  installed user-local MPI/netCDF, not fresh builds of every dependency.
 - Version environment overrides are accepted without a compatibility matrix.
 - Upstream URLs, tags, configure menus, or bundled-library layouts can change.
 

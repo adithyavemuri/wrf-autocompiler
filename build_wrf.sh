@@ -316,8 +316,8 @@ select_dependencies() {
       exit 1
     }
     if [[ "$PARALLELISM" == dmpar || "$PARALLELISM" == dm+sm ]]; then
-      command -v mpicc >/dev/null 2>&1 && command -v mpif90 >/dev/null 2>&1 || {
-        printf 'Parallel system mode requires mpicc and mpif90 on PATH.\n' >&2
+      command -v mpicc >/dev/null 2>&1 && command -v mpif90 >/dev/null 2>&1 && command -v mpiexec >/dev/null 2>&1 || {
+        printf 'Parallel system mode requires mpicc, mpif90 and mpiexec on PATH.\n' >&2
         exit 1
       }
     fi
@@ -353,6 +353,8 @@ write_build_manifest() {
     printf 'wps_version=%s\n' "$WPS_VERSION"
     printf 'wrf_target=%s\n' "$WRF_TARGET"
     printf 'parallelism=%s\n' "$PARALLELISM"
+    printf 'wrf_teb=%s\n' "${WRF_TEB:-0}"
+    printf 'teb_path=%s\n' "${TEB_PATH:-}"
     printf 'wrf_configure_option=%s\n' "$WRF_CONFIGURE_OPTION"
     printf 'wrf_nesting_option=%s\n' "$WRF_NESTING_OPTION"
     printf 'wps_built=%s\n' "$BUILD_WPS"
@@ -500,6 +502,18 @@ write_environment_file() {
   if [[ "$DEPENDENCY_MODE" == local ]]; then
     path_prefix="$path_prefix:$INSTALL_DIR/mpich/bin:$INSTALL_DIR/netcdf/bin"
     library_prefix="$INSTALL_DIR/mpich/lib:$INSTALL_DIR/netcdf/lib:"
+  else
+    path_prefix="$path_prefix:$NETCDF_PREFIX/bin"
+    library_prefix="$NETCDF_PREFIX/lib:"
+    if [[ "$PARALLELISM" == dmpar || "$PARALLELISM" == dm+sm ]]; then
+      local mpi_bin
+      mpi_bin="$(dirname "$(command -v mpiexec)")"
+      path_prefix="$path_prefix:$mpi_bin"
+      [[ ! -d "$mpi_bin/../lib" ]] || library_prefix="$mpi_bin/../lib:$library_prefix"
+    fi
+  fi
+  if [[ "${WRF_TEB:-0}" == 1 ]]; then
+    library_prefix="${TEB_PATH:?WRF_TEB requires TEB_PATH}:$library_prefix"
   fi
   cat > "$ROOT_DIR/activate.sh" <<EOF
 # Source this file to use this local WRF toolchain.
@@ -620,6 +634,10 @@ build_netcdf() {
 
 configure_wrf() {
   local wrf="$WRF_SOURCE_DIR"
+  if [[ "${WRF_TEB:-0}" == 1 ]] && ! grep -q 'CONFIGURE_TEB_FLAG' "$wrf/arch/Config.pl"; then
+    printf 'WRF_TEB=1 requires a TEB-capable source; stock WRF does not provide this coupling.\n' >&2
+    exit 1
+  fi
   [[ "$DEPENDENCY_MODE" == local ]] && export PATH="$INSTALL_DIR/mpich/bin:$INSTALL_DIR/netcdf/bin:$PATH"
   export NETCDF="$NETCDF_PREFIX"
   export WRFIO_NCD_LARGE_FILE_SUPPORT=1
@@ -640,6 +658,10 @@ build_wrf() {
   local wrf="$WRF_SOURCE_DIR"
   local marker="$wrf/.wrf-autocompiler-config"
   local signature="compiler=$COMPILER_FAMILY;cc=$(command -v "$CC");fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;parallel=$PARALLELISM;target=$WRF_TARGET;nesting=$WRF_NESTING_OPTION;wrf_option=$WRF_CONFIGURE_OPTION;wrf_repository=$WRF_REPOSITORY;wrf_commit=$WRF_SOURCE_COMMIT"
+  if [[ "${WRF_TEB:-0}" == 1 ]]; then
+    [[ -s "${TEB_PATH:-}/libteb.so" ]] || { printf 'WRF_TEB=1 requires TEB_PATH/libteb.so.\n' >&2; exit 1; }
+    signature+=";teb_path=$TEB_PATH;teb_sha256=$(sha256sum "$TEB_PATH/libteb.so" | cut -d' ' -f1)"
+  fi
   if ((RECONFIGURE)) && [[ -x "$wrf/clean" ]]; then
     log "Explicit reconfiguration requested; cleaning generated WRF objects"
     (cd "$wrf" && ./clean -a)
@@ -686,6 +708,13 @@ configure_wps() {
   log "Configuring WPS: compiler=$COMPILER_FAMILY, option=$WPS_CONFIGURE_OPTION with bundled GRIB2 libraries"
   (cd "$wps" && printf '%s\n' "$WPS_CONFIGURE_OPTION" | ./configure --build-grib2-libs)
   [[ -f "$wps/configure.wps" ]] || { printf 'WPS configuration failed.\n' >&2; exit 1; }
+  # Serial WPS still links WRF's I/O library. A hybrid WRF build puts OpenMP
+  # calls in that library, so WPS must link the same compiler runtime.
+  local omp_flags
+  omp_flags="$(sed -n 's/^[[:space:]]*OMP[[:space:]]*=[[:space:]]*//p' "$WRF_SOURCE_DIR/configure.wrf" | sed 's/#.*//')"
+  if [[ -n "${omp_flags//[[:space:]]/}" ]]; then
+    sed -i -E "/^[[:space:]]*LDFLAGS[[:space:]]*=/s|$| $omp_flags|" "$wps/configure.wps"
+  fi
   grep -Eqi "$FC|gfortran|ifort|ifx|nvfortran|PGI|Intel|GNU|NVIDIA" "$wps/configure.wps" || {
     printf 'Generated configure.wps does not appear to use the selected compiler family.\n' >&2
     exit 1
@@ -696,6 +725,9 @@ build_wps() {
   local wps="$WPS_SOURCE_DIR"
   local marker="$wps/.wrf-autocompiler-config"
   local signature="compiler=$COMPILER_FAMILY;fc=$(command -v "$FC");dependencies=$DEPENDENCY_MODE;netcdf=$NETCDF_PREFIX;wps_option=$WPS_CONFIGURE_OPTION;wrf_target=$WRF_TARGET;wrf_repository=$WRF_REPOSITORY;wrf_commit=$WRF_SOURCE_COMMIT"
+  if [[ "$PARALLELISM" == smpar || "$PARALLELISM" == dm+sm ]]; then
+    signature+=";wrf_parallel=$PARALLELISM"
+  fi
   if ((RECONFIGURE)) && [[ -x "$wps/clean" ]]; then
     log "Explicit reconfiguration requested; cleaning generated WPS objects"
     (cd "$wps" && ./clean -a)

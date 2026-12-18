@@ -96,6 +96,17 @@ target, nesting, or configure entry, the script stops. Use a separate
 `WRF_BUILD_ROOT` to retain both configurations, or pass `--reconfigure` when
 discarding the old generated objects is intentional.
 
+Optional TEB is available only in a compatible research WRF source, not stock
+WRF. With `WRF_TEB=1`, point `TEB_PATH` to an already built matching TEB library
+and follow that source's build instructions. The fingerprint includes the
+library path and SHA-256, preventing reuse after a library change. Ordinary
+official WRF builds need neither setting. WRF-Forge can build the pinned TEB
+library automatically before calling this independent compiler script.
+For hybrid WRF (`dm+sm`), the compiler also links WPS against WRF's OpenMP
+runtime. When using existing user-local dependencies, the generated activation
+file retains their MPI launcher, netCDF and optional TEB paths so it works from
+a fresh shell rather than relying on the build shell's temporary exports.
+
 The default output is the sibling directory `../wrf-arw-local`. After a
 successful build:
 
